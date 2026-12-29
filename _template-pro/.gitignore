@@ -1,0 +1,36 @@
+# Ambiente local e segredos
+.env
+.env.local
+.env.*.local
+*.local.json
+*.secret
+
+# Dependências, builds e deploy local
+node_modules/
+dist/
+build/
+.next/
+.vite/
+deploy/
+
+# Metadados locais do Rayfin
+**/rayfin/.env
+**/rayfin/.project.json
+**/rayfin/.lockfile.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Modelos e cache local do Power BI Desktop
+*.pbix
+*.SemanticModel/.pbi/cache.abf
+*.SemanticModel/.pbi/localSettings.json
+*.Report/.pbi/localSettings.json
+
+# SO / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

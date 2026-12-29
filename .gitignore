@@ -1,0 +1,41 @@
+# Apps gerados localmente e modelos de clientes (nunca subir para o template)
+apps/*
+!apps/.gitkeep
+deploy/
+report-*/
+sales-action-power-bi-pro/
+
+# Modelos semânticos e caches Power BI
+**/*.pbip
+**/*.pbit
+**/*.pbix
+**/*.abf
+**/*.SemanticModel/
+**/*.Report/
+
+# Dependências e builds
+node_modules/
+dist/
+build/
+.vite/
+
+# Variáveis de ambiente, segredos e metadados locais do Rayfin
+.env
+.env.local
+.env.*.local
+*.secret
+**/rayfin/.env
+**/rayfin/.project.json
+**/rayfin/.lockfile.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# SO / Editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
