@@ -29,6 +29,21 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from rayfin_templates import (  # noqa: E402
+    build_rayfin_app_css,
+    build_rayfin_app_tsx,
+    build_rayfin_data_entity_ts,
+    build_rayfin_data_index_ts,
+    build_rayfin_dax_ts,
+    build_rayfin_empty_data_index_ts,
+    build_rayfin_empty_shared_index_ts,
+    build_rayfin_shared_index_ts,
+)
+
 
 SAMPLE_LOJAS = [
     ("Loja Centro SP", "SP", "Grande"),
@@ -1277,10 +1292,11 @@ def build_index_html(app_name: str) -> str:
 
     <div class="notice-banner" role="status">
       <div>
-        <strong>Visualização padrão (genérica)</strong> gerada automaticamente a partir de <code>MODEL_METADATA.md</code>.
-        Os dados exibidos nas tabelas são uma <strong>prévia local sintética</strong> para validação de layout, filtros e colunas — conecte ao modelo semântico e ao PostgreSQL (<code>sql/schema.sql</code>) no deploy do Fabric App.
+        <strong>MODO PREVIEW — DADOS SIMULADOS (apenas visualização local).</strong>
+        Estes valores <strong>não</strong> vêm do Power BI e servem somente para validar layout, colunas e filtros.
+        O aplicativo de <strong>Produção</strong> (em <code>rayfin-app/</code>) consulta exclusivamente dados reais via conector <code>fabric-semanticmodel</code> com autenticação delegada.
       </div>
-      <span class="badge badge-warning">Prévia local</span>
+      <span class="badge badge-warning">Preview · Simulado</span>
     </div>
 
     <nav class="tab-bar" role="tablist" aria-label="Seções do aplicativo">
@@ -2201,6 +2217,143 @@ Depois acesse `http://localhost:8080`.
 """
 
 
+def build_production_model_schema(
+    app_cfg: dict[str, str],
+    visible_tables: list[dict[str, Any]],
+    visible_measures: list[dict[str, Any]],
+    business_relationships: list[dict[str, Any]],
+    report_pages: list[str],
+) -> dict[str, Any]:
+    """
+    Constrói o schema seguro para produção (app/rayfin-app/model-schema.json):
+    - ZERO previewRows / dados simulados
+    - ZERO expressões DAX brutas (apenas metadados de exibição)
+    - ZERO objetos ocultos
+    - ZERO IDs de workspace ou item do Fabric
+    """
+    prod_kpis: list[dict[str, Any]] = []
+    if visible_measures:
+        for idx, m in enumerate(visible_measures[:4]):
+            m_name = str(m.get("name", f"Medida {idx + 1}"))
+            m_fmt = str(m.get("formatString") or "")
+            low = m_name.lower()
+            if "%" in m_fmt or any(k in low for k in ("percent", "ating", "margem", "pct", "taxa")):
+                kind = "percent"
+            elif "r$" in m_fmt.lower() or "c" in m_fmt.lower()[:1] or any(
+                k in low for k in ("valor", "receita", "faturamento", "meta", "revenue", "target", "gap", "lucro", "venda", "custo")
+            ):
+                kind = "currency"
+            else:
+                kind = "number"
+            prod_kpis.append({
+                "id": f"kpi_{idx}",
+                "label": m_name,
+                "formatKind": kind,
+                "isMeasure": True,
+                "measureName": m_name,
+                "source": f"Medida · {m.get('table', '')}",
+            })
+    else:
+        fact_tables = [t for t in visible_tables if t["tableRole"] == "fato"]
+        if not fact_tables:
+            fact_tables = visible_tables
+        idx = 0
+        seen: set[str] = set()
+        for t in fact_tables:
+            for c in t["columns"]:
+                if idx >= 4:
+                    break
+                cl = c["name"].lower()
+                dt = str(c.get("dataType", "")).lower()
+                if dt not in ("int64", "double", "decimal", "currency"):
+                    continue
+                if cl.startswith("id_") or cl == "id" or cl.endswith("_id") or cl.endswith("key"):
+                    continue
+                label = c["name"].replace("_", " ").title()
+                if label in seen:
+                    continue
+                seen.add(label)
+                agg = "AVERAGE" if c.get("formatKind") == "percent" else "SUM"
+                prod_kpis.append({
+                    "id": f"kpi_{idx}",
+                    "label": label,
+                    "formatKind": c.get("formatKind", "number"),
+                    "isMeasure": False,
+                    "tableName": t["name"],
+                    "columnName": c["name"],
+                    "aggregation": agg,
+                    "source": f"{agg}({t['name']}[{c['name']}])",
+                })
+                idx += 1
+        if not prod_kpis and visible_tables:
+            t0 = visible_tables[0]
+            prod_kpis.append({
+                "id": "kpi_0",
+                "label": f"Registros ({t0['name']})",
+                "formatKind": "number",
+                "isMeasure": False,
+                "tableName": t0["name"],
+                "aggregation": "COUNTROWS",
+                "source": f"COUNTROWS({t0['name']})",
+            })
+
+    return {
+        "app": {
+            "appName": app_cfg["appName"],
+            "licenseMode": app_cfg["licenseMode"],
+            "culture": app_cfg.get("culture", "pt-BR"),
+            "sourceFormat": app_cfg.get("sourceFormat", "PBIP / PBIT"),
+        },
+        "summary": {
+            "tablesCount": len(visible_tables),
+            "factTablesCount": sum(1 for t in visible_tables if t["tableRole"] == "fato"),
+            "dimTablesCount": sum(1 for t in visible_tables if t["tableRole"] == "dimensao"),
+            "measuresCount": len(visible_measures),
+            "relationshipsCount": len(business_relationships),
+            "reportPagesCount": len(report_pages),
+        },
+        "kpis": prod_kpis,
+        "tables": [
+            {
+                "name": t["name"],
+                "mode": t["mode"],
+                "tableRole": t["tableRole"],
+                "columns": [
+                    {
+                        "name": c["name"],
+                        "dataType": c["dataType"],
+                        "formatKind": c["formatKind"],
+                        "isKey": bool(c.get("isKey")),
+                    }
+                    for c in t["columns"]
+                ],
+            }
+            for t in visible_tables
+        ],
+        "measures": [
+            {
+                "name": m["name"],
+                "table": m["table"],
+                "formatString": m.get("formatString"),
+                "displayFolder": m.get("displayFolder"),
+            }
+            for m in visible_measures
+        ],
+        "relationships": [
+            {
+                "fromTable": r.get("fromTable", ""),
+                "fromColumn": r.get("fromColumn", ""),
+                "toTable": r.get("toTable", ""),
+                "toColumn": r.get("toColumn", ""),
+                "isActive": bool(r.get("isActive", True)),
+                "crossFilteringBehavior": r.get("crossFilteringBehavior", "oneDirection"),
+            }
+            for r in business_relationships
+        ],
+        "reportPages": report_pages,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Gera um Fabric App padrão (genérico) em app/ a partir de model-metadata.json."
@@ -2337,8 +2490,12 @@ def main() -> int:
 
     data_dir = app_dir / "data"
     sql_dir = app_dir / "sql"
-    data_dir.mkdir(parents=True, exist_ok=True)
-    sql_dir.mkdir(parents=True, exist_ok=True)
+    rayfin_dir = app_dir / "rayfin-app"
+    rf_frontend = rayfin_dir / "frontend"
+    rf_data = rayfin_dir / "data"
+    rf_shared = rayfin_dir / "shared"
+    for d in (data_dir, sql_dir, rf_frontend, rf_data, rf_shared):
+        d.mkdir(parents=True, exist_ok=True)
 
     json_text = json.dumps(model_config, indent=2, ensure_ascii=False)
     (data_dir / "model-config.json").write_text(json_text, encoding="utf-8")
@@ -2347,6 +2504,39 @@ def main() -> int:
     (app_dir / "index.html").write_text(build_index_html(app_cfg["appName"]), encoding="utf-8")
     (app_dir / "app.js").write_text(build_app_js(), encoding="utf-8")
     (sql_dir / "schema.sql").write_text(build_schema_sql(app_cfg["appName"]), encoding="utf-8")
+
+    # Artefatos oficiais Rayfin v2.2.0 para PRODUÇÃO (sem dados simulados / sem DAX bruto)
+    prod_schema = build_production_model_schema(
+        app_cfg,
+        visible_tables,
+        visible_measures,
+        business_relationships,
+        metadata.get("reportPages", []),
+    )
+    (rayfin_dir / "model-schema.json").write_text(
+        json.dumps(prod_schema, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    runtime_default = {
+        "mode": "production",
+        "connectorName": None,
+        "postgresEnabled": False,
+        "semanticModelName": app_cfg["semanticModelName"],
+        "licenseMode": app_cfg["licenseMode"],
+    }
+    (rayfin_dir / "runtime-config.json").write_text(
+        json.dumps(runtime_default, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (rf_frontend / "dax.ts").write_text(build_rayfin_dax_ts(), encoding="utf-8")
+    (rf_frontend / "app.css").write_text(build_rayfin_app_css(), encoding="utf-8")
+    (rf_frontend / "App.tsx").write_text(build_rayfin_app_tsx(), encoding="utf-8")
+    (rf_data / "FabricAppAction.ts").write_text(build_rayfin_data_entity_ts(), encoding="utf-8")
+    (rf_data / "index.ts").write_text(build_rayfin_data_index_ts(), encoding="utf-8")
+    (rf_data / "index.empty.ts").write_text(build_rayfin_empty_data_index_ts(), encoding="utf-8")
+    (rf_shared / "index.ts").write_text(build_rayfin_shared_index_ts(), encoding="utf-8")
+    (rf_shared / "index.empty.ts").write_text(build_rayfin_empty_shared_index_ts(), encoding="utf-8")
+
     (app_dir / "README.md").write_text(
         build_app_readme(app_cfg, len(visible_tables), len(visible_measures), len(business_relationships)),
         encoding="utf-8",

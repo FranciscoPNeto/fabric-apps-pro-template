@@ -15,42 +15,39 @@
 
 ## Pasta de saída
 
-- Para preservar o aplicativo padrão gerado em `app/`, construa a versão personalizada em **`app-personalizado/`** (ou em `app/` caso queira substituir o padrão).
-- Para publicar qualquer uma das pastas via terminal, utilize:
-  ```powershell
-  .\scripts\deploy-fabric-app.ps1 -SourceFolder "app-personalizado"
-  ```
+- Para preservar o aplicativo padrão em `app/`, construa a versão personalizada em **`app-personalizado/`**.
+- Em produção, utilize a arquitetura oficial **Rayfin v2.2.0** (conector `fabric-semanticmodel` com `auth.type: delegated` e operação `executeQuery`).
+- **Nunca** substitua dados reais por valores simulados caso a conexão falhe ou esteja pendente.
 
 ## Objetivo de negócio
 
-<!-- Descreva em 2-4 linhas qual decisão ou ação o usuário deve tomar a partir dos dados do modelo semântico. -->
-Permitir que usuários de negócio analisem os indicadores do modelo semântico `{{SEMANTIC_MODEL_NAME}}` e registrem/acompanhem ações diretamente no mesmo aplicativo.
+Permitir que usuários de negócio analisem os indicadores reais do modelo semântico `{{SEMANTIC_MODEL_NAME}}` e, opcionalmente, registrem/acompanhem ações diretamente no mesmo aplicativo com PostgreSQL integrado.
 
 ## Requisitos funcionais
 
-### Tela 1 — Visão analítica (leitura do modelo semântico)
-- Exibir os principais KPIs diretamente das medidas DAX documentadas em `MODEL_METADATA.md`.
-- Disponibilizar filtros principais (ex.: competência/período e dimensão de negócio).
-- Exibir lista/tabela ranqueada para seleção de um item ou entidade de negócio.
-- Permitir iniciar um registro de ação a partir do item selecionado.
+### Tela 1 — Visão analítica (leitura real do modelo semântico)
+- Exibir os principais KPIs diretamente das medidas DAX documentadas em `MODEL_METADATA.md` (sem duplicar DAX no frontend).
+- Tratar explicitamente estados de carregamento, conexão pendente, erro de consulta e falta de permissão/RLS.
+- Exibir tabela/lista para seleção de item ou entidade de negócio.
 
-### Tela 2 — Gestão de ações (persistência em PostgreSQL)
-- Listar registros persistidos no banco PostgreSQL integrado do Fabric App.
-- Permitir filtrar por entidade, período de referência e status.
-- Permitir criação e atualização de status por usuários autorizados.
-- Garantir persistência após recarregar/reabrir o aplicativo.
+### Tela 2 — Gestão de ações *(opcional — quando PostgreSQL estiver habilitado)*
+- Se PostgreSQL estiver **desabilitado**, exibir modo somente leitura analítica (sem usar `localStorage` como banco de produção).
+- Se PostgreSQL estiver **habilitado** (`-EnablePostgres`), persistir via `client.data` do Rayfin com `@authenticated('*')`.
 
-## Restrições e padrões obrigatórios
+## Restrições obrigatórias (Power BI Pro)
 
-- Seguir integralmente `standards/fabric-app-rules.md` (não duplicar DAX no frontend, usar autenticação delegada, respeitar limites do modo `{{LICENSE_MODE}}`).
-- No `rayfin/rayfin.yml`, quando habilitar banco de dados no modo `Power BI Pro`, configurar explicitamente `services.data.enabled: true` **e** `services.data.dialect: postgresql` (com `storage.enabled: false` e `functions.enabled: false`).
-- Seguir integralmente `standards/design-system.md` (textos em português do Brasil, visual limpo e enterprise).
-- Não adicionar funcionalidades fora do escopo definido sem aprovação prévia.
+- Seguir integralmente `standards/fabric-app-rules.md`.
+- No `rayfin/rayfin.yml`:
+  - `services.data.enabled: false` (padrão somente leitura) **ou** `enabled: true` + `dialect: postgresql` (quando `-EnablePostgres`).
+  - `services.storage.enabled: false`
+  - `services.functions.enabled: false`
+  - `services.staticHosting.assetAccess: protected`
+- Publicar via `.\scripts\deploy-fabric-app.ps1 -SourceFolder "app-personalizado" -ConnectSemanticModel`.
 
 ## Critérios de aceite
 
-1. Os indicadores exibidos no app batem exatamente com o relatório Power BI na mesma seleção de filtros.
-2. Os registros criados permanecem salvos no PostgreSQL após atualizar e reabrir o app.
-3. Permissões de leitura do modelo e gravação de dados são respeitadas (usuário sem acesso é bloqueado).
-4. O app é publicado e testado no workspace `{{WORKSPACE_NAME}}` respeitando o modo `{{LICENSE_MODE}}` (via `deploy-fabric-app.ps1` ou `npm run build:fabric` + `npm run rayfin:up`).
-5. A pasta publicada documenta setup local, configuração, deploy e limitações conhecidas.
+1. Os indicadores exibidos em produção batem exatamente com o relatório Power BI na mesma seleção de filtros.
+2. Erros de permissão ou ausência de conector são exibidos claramente (sem fallback silencioso para mock).
+3. Quando PostgreSQL está habilitado, registros permanecem salvos após recarregar/reabrir o app.
+4. Permissões de leitura do modelo (incluindo RLS) são respeitadas via autenticação delegada.
+5. O app é publicado e validado no workspace `{{WORKSPACE_NAME}}` em modo `{{LICENSE_MODE}}`.
