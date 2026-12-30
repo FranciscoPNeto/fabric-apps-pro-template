@@ -36,6 +36,8 @@ Gera:
 2. Peça ao seu agente de IA para ler `PROMPT.md`, `MODEL_METADATA.md` e `standards/` e construir a interface em `app-personalizado/` (preservando `app/`).
 
 ### 4. Publicar no Power BI Pro (via terminal)
+O script `deploy-fabric-app.ps1` instala e configura automaticamente o **Rayfin v2.2.0** (`@microsoft/create-rayfin@2.2.0`) em `deploy/<app>` — não é necessário instalar o Rayfin manualmente.
+
 ```powershell
 # Somente leitura analítica (sem PostgreSQL — padrão)
 .\scripts\deploy-fabric-app.ps1 -ConnectSemanticModel
@@ -52,6 +54,17 @@ Gera:
 # Simulação sem alterar arquivos ou nuvem
 .\scripts\deploy-fabric-app.ps1 -DryRun -ConnectSemanticModel
 ```
+
+#### Autenticação e troca de conta ou tenant no Rayfin
+Na primeira publicação, o próprio processo de deploy inicia o login Microsoft no navegador caso não exista sessão ativa. Para verificar ou trocar de conta/tenant manualmente, execute dentro de `deploy/<app>`:
+
+```powershell
+npx rayfin login status   # verificar a autenticação atual
+npx rayfin logout         # encerrar a sessão atual
+npx rayfin login          # autenticar uma conta Microsoft (abre seletor de contas)
+```
+
+> Para publicar em outro ambiente, encerre a sessão com `npx rayfin logout` e autentique novamente com `npx rayfin login` usando a conta desejada.
 
 ### 5. Validar no Power BI
 Siga [standards/deploy-checklist.md](standards/deploy-checklist.md).

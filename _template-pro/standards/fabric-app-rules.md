@@ -3,8 +3,8 @@
 Estas regras valem para todos os Fabric Apps construídos a partir de `_template-pro/` com foco em **workspaces Power BI Pro** e arquitetura oficial **Rayfin v2.2.0**.
 
 ## 1. SDK e arquitetura base
-- Utilizar o **Rayfin SDK v2.2.0** (`@microsoft/create-rayfin`, `@microsoft/rayfin-cli`, packs `connectors`, `analytics` e opcionalmente `data-modeling`).
-- Manter configurações locais (`rayfin/.env`, `rayfin/.project.json`, `rayfin/.lockfile.json`, `rayfin/.deployments.json`, `rayfin/connectors/*/metadata.json`, pasta `deploy/`) ignoradas pelo Git.
+- Utilizar o **Rayfin SDK v2.2.0** (`@microsoft/create-rayfin@2.2.0`, `@microsoft/rayfin-cli`, packs `connectors`, `analytics` e opcionalmente `data-modeling`).
+- Manter configurações locais (`rayfin/.env`, `rayfin/.temp/`, `rayfin/.project.json`, `rayfin/.lockfile.json`, `rayfin/.deployments.json`, `rayfin/connectors/*/metadata.json`, pasta `deploy/`) ignoradas pelo Git.
 - Exigir **Node.js >= 22.19.0** para build e deploy com Rayfin.
 
 ## 2. Integração com o modelo semântico Power BI

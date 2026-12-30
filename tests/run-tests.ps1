@@ -31,6 +31,16 @@ try {
         Write-Host "[OK] $f (UTF-8 BOM, 0 erros)" -ForegroundColor Green
     }
 
+    # Validação de versão fixada do Rayfin (sem @latest)
+    $deployContent = Get-Content -Path "_template-pro\scripts\deploy-fabric-app.ps1" -Raw -Encoding UTF8
+    if ($deployContent -match '@microsoft/rayfin@latest') {
+        throw "deploy-fabric-app.ps1 não deve usar @microsoft/rayfin@latest!"
+    }
+    if ($deployContent -notmatch '@microsoft/rayfin@2\.2\.0') {
+        throw "deploy-fabric-app.ps1 deve fixar @microsoft/rayfin@2.2.0!"
+    }
+    Write-Host "[OK] Versionamento Rayfin fixado em 2.2.0 (sem @latest)" -ForegroundColor Green
+
     Write-Host "=== 2. Testes unitários Python ===" -ForegroundColor Cyan
     & python -m unittest discover -s tests -v
     if ($LASTEXITCODE -ne 0) { throw "Testes Python falharam!" }
@@ -61,7 +71,10 @@ try {
         if (-not (Test-Path "apps\$appName\app\rayfin-app\frontend\App.tsx")) {
             throw "Bundle rayfin-app não foi gerado!"
         }
-        & ".\apps\$appName\scripts\deploy-fabric-app.ps1" -DryRun | Out-Null
+        $dryRunOut = (& ".\apps\$appName\scripts\deploy-fabric-app.ps1" -DryRun 6>&1 | Out-String)
+        if ($dryRunOut -notmatch '@microsoft/rayfin@2\.2\.0') {
+            throw "Saída de deploy-fabric-app.ps1 -DryRun deve exibir @microsoft/rayfin@2.2.0!"
+        }
         & ".\apps\$appName\scripts\deploy-fabric-app.ps1" -DryRun -EnablePostgres | Out-Null
         & ".\apps\$appName\scripts\deploy-fabric-app.ps1" -DryRun -SkipPostgres -ConnectSemanticModel | Out-Null
 

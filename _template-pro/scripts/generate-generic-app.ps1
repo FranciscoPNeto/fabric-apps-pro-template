@@ -47,7 +47,7 @@ Write-Host "Como visualizar localmente:" -ForegroundColor Yellow
 Write-Host "  1. Duplo clique em: $IndexHtml"
 Write-Host "  2. Ou servidor local: python -m http.server 8080 -d `"$AppDir`""
 Write-Host ""
-Write-Host "Próximo passo — publicar no Power BI Pro via terminal:" -ForegroundColor Yellow
+Write-Host "Próximo passo - publicar no Power BI Pro via terminal:" -ForegroundColor Yellow
 Write-Host "  .\scripts\deploy-fabric-app.ps1" -ForegroundColor White
 Write-Host ""
 Write-Host "Dica: para criar uma versão personalizada em paralelo (em app-personalizado/)," -ForegroundColor DarkGray

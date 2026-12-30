@@ -141,7 +141,7 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
 
 if ($DryRun) {
     Write-Host "==================================================================" -ForegroundColor Cyan
-    Write-Host " DRY RUN — DEPLOY FABRIC APP (NENHUMA ALTERAÇÃO FEITA)" -ForegroundColor Cyan
+    Write-Host " DRY RUN - DEPLOY FABRIC APP (NENHUMA ALTERAÇÃO FEITA)" -ForegroundColor Cyan
     Write-Host "==================================================================" -ForegroundColor Cyan
     Write-Host "  Projeto           : $ProjectDir"
     Write-Host "  Pasta de origem   : $SourcePath"
@@ -160,7 +160,7 @@ if ($DryRun) {
     Write-Host ""
     Write-Host "Ações previstas:" -ForegroundColor Yellow
     if (-not (Test-Path $RayfinDir)) {
-        Write-Host "  1. npm create @microsoft/rayfin@latest -- `"$RayfinAppName`" --template blankapp --workspace `"$WorkspaceName`""
+        Write-Host "  1. npm create @microsoft/rayfin@2.2.0 -- `"$RayfinAppName`" --template blankapp --workspace `"$WorkspaceName`""
     } else {
         Write-Host "  1. Reutilizar projeto Rayfin existente em $RayfinDir"
     }
@@ -207,7 +207,7 @@ if (-not (Test-Path $RayfinDir)) {
     Write-Host "[..] Criando projeto Rayfin '$RayfinAppName'..." -ForegroundColor Cyan
     Push-Location $DeployRoot
     try {
-        $createArgs = @("@microsoft/rayfin@latest", "--", $RayfinAppName, "--template", "blankapp")
+        $createArgs = @("@microsoft/rayfin@2.2.0", "--", $RayfinAppName, "--template", "blankapp")
         if ($WorkspaceName) { $createArgs += @("--workspace", $WorkspaceName) }
         & npm create @createArgs
         if ($LASTEXITCODE -ne 0) {
@@ -472,7 +472,7 @@ try {
 if (-not $DevOnly) {
     Write-Host ""
     Write-Host "==================================================================" -ForegroundColor Cyan
-    Write-Host " DEPLOY CONCLUÍDO — PRÓXIMOS PASSOS NO POWER BI" -ForegroundColor Cyan
+    Write-Host " DEPLOY CONCLUÍDO - PRÓXIMOS PASSOS NO POWER BI" -ForegroundColor Cyan
     Write-Host "==================================================================" -ForegroundColor Cyan
     Write-Host "  1. Abra o workspace '$WorkspaceName' em https://app.powerbi.com"
     Write-Host "  2. Clique no item '$RayfinAppName' (tipo Aplicativo)"

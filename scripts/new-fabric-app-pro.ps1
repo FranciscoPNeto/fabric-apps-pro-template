@@ -273,14 +273,14 @@ if (-not $SelectedPrimary) {
 Write-Host ""
 Write-Host "Escolha como deseja continuar (a partir da raiz deste repositório):" -ForegroundColor Yellow
 Write-Host ""
-Write-Host "  CAMINHO 1 — Com Agente de IA (Personalizado / IDE ou API)" -ForegroundColor Green
+Write-Host "  CAMINHO 1 - Com Agente de IA (Personalizado / IDE ou API)" -ForegroundColor Green
 Write-Host "    Abra esta pasta no seu agente de IA (ex.: Antigravity, Cursor, Copilot, Claude Code, Codex)"
 Write-Host "    e envie o prompt:"
 Write-Host "      `"Leia AGENTS.md, apps/$Name/PROMPT.md, apps/$Name/MODEL_METADATA.md e apps/$Name/standards/ e crie o app em apps/$Name/app-personalizado/.`"" -ForegroundColor White
 Write-Host "    Depois, para publicar no Power BI Pro via terminal:" -ForegroundColor DarkGray
 Write-Host "      .\apps\$Name\scripts\deploy-fabric-app.ps1 -SourceFolder `"app-personalizado`" -ConnectSemanticModel" -ForegroundColor White
 Write-Host ""
-Write-Host "  CAMINHO 2 — 100% via Terminal (Automático / sem agente)" -ForegroundColor Green
+Write-Host "  CAMINHO 2 - 100% via Terminal (Automático / sem agente)" -ForegroundColor Green
 Write-Host "    1. Gerar preview local + pacote Rayfin de produção em apps\$Name\app\:"
 Write-Host "       .\apps\$Name\scripts\generate-generic-app.ps1 -Open" -ForegroundColor White
 Write-Host "    2. Publicar somente leitura analítica (Power BI Pro, sem PostgreSQL):"
