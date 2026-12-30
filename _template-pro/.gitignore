@@ -15,8 +15,12 @@ deploy/
 
 # Metadados locais do Rayfin
 **/rayfin/.env
+**/rayfin/.temp/
 **/rayfin/.project.json
 **/rayfin/.lockfile.json
+**/rayfin/.deployments.json
+**/rayfin/.deployments.json.lock
+**/rayfin/connectors/*/metadata.json
 
 # Python
 __pycache__/

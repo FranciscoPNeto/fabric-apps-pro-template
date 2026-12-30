@@ -36,10 +36,95 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# Valida o caminho do modelo antecipadamente (se informado)
+# Valida o caminho do modelo antecipadamente (se informado) e impede seleção ambígua silenciosa
 $ResolvedModel = $null
+$SelectedKind = ""
+$SelectedPrimary = ""
+$SelectedReport = ""
+
 if (-not [string]::IsNullOrWhiteSpace($ModelPath)) {
     $ResolvedModel = Resolve-Path $ModelPath
+    $mp = $ResolvedModel.Path
+
+    if (Test-Path $mp -PathType Leaf) {
+        $ext = [System.IO.Path]::GetExtension($mp).ToLowerInvariant()
+        if ($ext -eq ".pbix") {
+            throw "O arquivo '$mp' é um .pbix (modelo binário). Exporte como .pbit ou .pbip no Power BI Desktop antes de continuar."
+        } elseif ($ext -eq ".pbip") {
+            $parentDir = Split-Path -Parent $mp
+            $pbipBase = [System.IO.Path]::GetFileNameWithoutExtension($mp)
+            $exactSm = Join-Path $parentDir "$pbipBase.SemanticModel"
+            $exactRp = Join-Path $parentDir "$pbipBase.Report"
+
+            if (Test-Path $exactSm -PathType Container) {
+                $SelectedKind = "pbip"
+                $SelectedPrimary = $exactSm
+                if (Test-Path $exactRp -PathType Container) { $SelectedReport = $exactRp }
+            } else {
+                $smDirs = @(Get-ChildItem -Path $parentDir -Directory -Filter "*.SemanticModel")
+                if ($smDirs.Count -eq 1) {
+                    $SelectedKind = "pbip"
+                    $SelectedPrimary = $smDirs[0].FullName
+                    if (Test-Path $exactRp -PathType Container) { $SelectedReport = $exactRp }
+                } elseif ($smDirs.Count -gt 1) {
+                    $lista = ($smDirs | ForEach-Object { $_.Name }) -join ", "
+                    throw "Múltiplas pastas .SemanticModel encontradas ao lado de '$mp' e nenhuma corresponde a '$pbipBase.SemanticModel': $lista. Informe diretamente a pasta .SemanticModel desejada em -ModelPath."
+                } else {
+                    throw "Pasta '$pbipBase.SemanticModel' não encontrada ao lado de '$mp'."
+                }
+            }
+        } elseif ($ext -eq ".pbit") {
+            $SelectedKind = "pbit"
+            $SelectedPrimary = $mp
+        } else {
+            throw "Extensão não suportada: '$ext'. Use .pbip, .pbit ou uma pasta .SemanticModel."
+        }
+    } else {
+        if ($mp.EndsWith(".SemanticModel", [System.StringComparison]::OrdinalIgnoreCase)) {
+            $SelectedKind = "sm"
+            $SelectedPrimary = $mp
+            $stem = (Split-Path -Leaf $mp) -replace '\.SemanticModel$', ''
+            $exactRp = Join-Path (Split-Path -Parent $mp) "$stem.Report"
+            if (Test-Path $exactRp -PathType Container) { $SelectedReport = $exactRp }
+        } else {
+            $smDirs = @(Get-ChildItem -Path $mp -Directory -Filter "*.SemanticModel")
+            $pbips = @(Get-ChildItem -Path $mp -File -Filter "*.pbip")
+            $pbits = @(Get-ChildItem -Path $mp -File -Filter "*.pbit")
+
+            if ($smDirs.Count -gt 1) {
+                $lista = ($smDirs | ForEach-Object { $_.Name }) -join ", "
+                throw "Múltiplos modelos .SemanticModel encontrados em '$mp': $lista. Informe o caminho exato do .pbip ou da pasta .SemanticModel em -ModelPath."
+            }
+            if ($pbips.Count -gt 1) {
+                $lista = ($pbips | ForEach-Object { $_.Name }) -join ", "
+                throw "Múltiplos arquivos .pbip encontrados em '$mp': $lista. Informe o arquivo .pbip exato em -ModelPath."
+            }
+            if ($pbits.Count -gt 1) {
+                $lista = ($pbits | ForEach-Object { $_.Name }) -join ", "
+                throw "Múltiplos arquivos .pbit encontrados em '$mp': $lista. Informe o arquivo .pbit exato em -ModelPath."
+            }
+            if ($smDirs.Count -eq 1 -and $pbits.Count -eq 1) {
+                throw "Modelo ambíguo em '$mp': encontrados '$($smDirs[0].Name)' e '$($pbits[0].Name)'. Informe o caminho exato em -ModelPath."
+            }
+
+            if ($smDirs.Count -eq 1) {
+                $SelectedKind = "sm"
+                $SelectedPrimary = $smDirs[0].FullName
+                $stem = $smDirs[0].Name -replace '\.SemanticModel$', ''
+                $exactRp = Join-Path $mp "$stem.Report"
+                if (Test-Path $exactRp -PathType Container) { $SelectedReport = $exactRp }
+            } elseif ($pbits.Count -eq 1) {
+                $SelectedKind = "pbit"
+                $SelectedPrimary = $pbits[0].FullName
+            } else {
+                $pbixs = @(Get-ChildItem -Path $mp -File -Filter "*.pbix")
+                if ($pbixs.Count -gt 0) {
+                    throw "Encontrado apenas arquivo .pbix ('$($pbixs[0].Name)'). Exporte como .pbit ou .pbip no Power BI Desktop antes de continuar."
+                }
+                throw "Nenhum modelo .pbip, .SemanticModel ou .pbit encontrado em '$mp'."
+            }
+        }
+    }
 }
 
 # Pergunta o nome real do workspace no Power BI se não foi informado por parâmetro
@@ -50,42 +135,13 @@ while ([string]::IsNullOrWhiteSpace($WorkspaceName)) {
     }
 }
 
-# Detecta automaticamente o nome do modelo semântico pelo .pbip/.pbit/.SemanticModel se não foi informado
+# Detecta automaticamente o nome do modelo semântico se não foi informado
 if ([string]::IsNullOrWhiteSpace($SemanticModelName)) {
-    if ($null -ne $ResolvedModel) {
-        if (Test-Path $ResolvedModel.Path -PathType Leaf) {
-            $ext = [System.IO.Path]::GetExtension($ResolvedModel.Path).ToLowerInvariant()
-            if ($ext -eq ".pbip") {
-                $parentDir = Split-Path -Parent $ResolvedModel.Path
-                $pbipBase = [System.IO.Path]::GetFileNameWithoutExtension($ResolvedModel.Path)
-                $exactSmDir = Join-Path $parentDir "$pbipBase.SemanticModel"
-                if (Test-Path $exactSmDir -PathType Container) {
-                    $SemanticModelName = $pbipBase
-                } else {
-                    $smDir = Get-ChildItem -Path $parentDir -Directory -Filter "*.SemanticModel" | Select-Object -First 1
-                    if ($smDir) {
-                        $SemanticModelName = $smDir.Name -replace '\.SemanticModel$', ''
-                    } else {
-                        $SemanticModelName = $pbipBase
-                    }
-                }
-            } else {
-                $SemanticModelName = [System.IO.Path]::GetFileNameWithoutExtension($ResolvedModel.Path)
-            }
+    if ($SelectedPrimary) {
+        if ($SelectedKind -eq "pbit") {
+            $SemanticModelName = [System.IO.Path]::GetFileNameWithoutExtension($SelectedPrimary)
         } else {
-            $smDir = Get-ChildItem -Path $ResolvedModel.Path -Directory -Filter "*.SemanticModel" | Select-Object -First 1
-            $pbipFile = Get-ChildItem -Path $ResolvedModel.Path -File -Filter "*.pbip" | Select-Object -First 1
-            $pbitFile = Get-ChildItem -Path $ResolvedModel.Path -File -Filter "*.pbit" | Select-Object -First 1
-
-            if ($smDir) {
-                $SemanticModelName = $smDir.Name -replace '\.SemanticModel$', ''
-            } elseif ($pbipFile) {
-                $SemanticModelName = $pbipFile.BaseName
-            } elseif ($pbitFile) {
-                $SemanticModelName = $pbitFile.BaseName
-            } else {
-                $SemanticModelName = $Name
-            }
+            $SemanticModelName = (Split-Path -Leaf $SelectedPrimary) -replace '\.SemanticModel$', ''
         }
     } else {
         $SemanticModelName = $Name
@@ -150,49 +206,25 @@ Write-Host "     Workspace Power BI : $WorkspaceName" -ForegroundColor DarkGray
 Write-Host "     Modelo Semântico   : $SemanticModelName" -ForegroundColor DarkGray
 Write-Host "     Modo de Licença    : $LicenseMode" -ForegroundColor DarkGray
 
-# Copia modelo (.pbit ou .pbip/.SemanticModel) se informado
-if ($null -ne $ResolvedModel) {
+# Copia modelo (.pbit ou .SemanticModel/.Report) sem arquivos de cache local
+if ($SelectedPrimary) {
     $ModelDest = Join-Path $TargetDir "model"
 
-    if (Test-Path $ResolvedModel.Path -PathType Leaf) {
-        $ext = [System.IO.Path]::GetExtension($ResolvedModel.Path).ToLowerInvariant()
-        if ($ext -eq ".pbip") {
-            $parentDir = Split-Path -Parent $ResolvedModel.Path
-            $pbipBase = [System.IO.Path]::GetFileNameWithoutExtension($ResolvedModel.Path)
-            Copy-Item -Path $ResolvedModel.Path -Destination $ModelDest -Force
-
-            $exactSm = Join-Path $parentDir "$pbipBase.SemanticModel"
-            $exactRp = Join-Path $parentDir "$pbipBase.Report"
-            if (Test-Path $exactSm -PathType Container) {
-                Copy-Item -Path $exactSm -Destination $ModelDest -Recurse -Force
-                if (Test-Path $exactRp -PathType Container) {
-                    Copy-Item -Path $exactRp -Destination $ModelDest -Recurse -Force
-                }
-            } else {
-                Get-ChildItem -Path $parentDir -Directory | Where-Object {
-                    $_.Name -like "*.SemanticModel" -or $_.Name -like "*.Report"
-                } | ForEach-Object {
-                    Copy-Item -Path $_.FullName -Destination $ModelDest -Recurse -Force
-                }
-            }
-        } else {
-            Copy-Item -Path $ResolvedModel.Path -Destination $ModelDest -Force
-        }
+    if ($SelectedKind -eq "pbit") {
+        Copy-Item -Path $SelectedPrimary -Destination $ModelDest -Force
     } else {
-        $smDirs = Get-ChildItem -Path $ResolvedModel.Path -Directory | Where-Object {
-            $_.Name -like "*.SemanticModel" -or $_.Name -like "*.Report"
+        if ((Test-Path $ResolvedModel.Path -PathType Leaf) -and ([System.IO.Path]::GetExtension($ResolvedModel.Path).ToLowerInvariant() -eq ".pbip")) {
+            Copy-Item -Path $ResolvedModel.Path -Destination $ModelDest -Force
         }
-        $pbips = Get-ChildItem -Path $ResolvedModel.Path -File -Filter "*.pbip"
-        $pbits = Get-ChildItem -Path $ResolvedModel.Path -File -Filter "*.pbit"
+        Copy-Item -Path $SelectedPrimary -Destination $ModelDest -Recurse -Force
+        if ($SelectedReport -and (Test-Path $SelectedReport -PathType Container)) {
+            Copy-Item -Path $SelectedReport -Destination $ModelDest -Recurse -Force
+        }
 
-        if ($smDirs.Count -gt 0 -or $pbips.Count -gt 0) {
-            foreach ($f in $pbips) { Copy-Item -Path $f.FullName -Destination $ModelDest -Force }
-            foreach ($d in $smDirs) { Copy-Item -Path $d.FullName -Destination $ModelDest -Recurse -Force }
-        } elseif ($pbits.Count -gt 0) {
-            foreach ($f in $pbits) { Copy-Item -Path $f.FullName -Destination $ModelDest -Force }
-        } else {
-            Copy-Item -Path (Join-Path $ResolvedModel.Path "*") -Destination $ModelDest -Recurse -Force
-        }
+        # Higienização: remove cache.abf e localSettings.json copiados do Power BI Desktop
+        Get-ChildItem -Path $ModelDest -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq "cache.abf" -or $_.Name -eq "localSettings.json" } |
+            Remove-Item -Force
     }
 
     Write-Host "[OK] Modelo copiado para: $ModelDest" -ForegroundColor Green
@@ -231,7 +263,7 @@ Write-Host "  Modo de Licença    : $LicenseMode"
 Write-Host "  Configuração       : $AppConfigPath"
 Write-Host "  Guia do projeto    : $(Join-Path $TargetDir 'README.md')"
 
-if ($null -eq $ResolvedModel) {
+if (-not $SelectedPrimary) {
     Write-Host ""
     Write-Host "Antes de escolher um dos caminhos abaixo:" -ForegroundColor Yellow
     Write-Host "  1. Coloque o .pbit ou projeto .pbip em: $TargetDir\model\"
@@ -241,16 +273,18 @@ if ($null -eq $ResolvedModel) {
 Write-Host ""
 Write-Host "Escolha como deseja continuar (a partir da raiz deste repositório):" -ForegroundColor Yellow
 Write-Host ""
-Write-Host "  CAMINHO 1 — Com Agente de IA (Personalizado / IDE ou API)" -ForegroundColor Green
+Write-Host "  CAMINHO 1 - Com Agente de IA (Personalizado / IDE ou API)" -ForegroundColor Green
 Write-Host "    Abra esta pasta no seu agente de IA (ex.: Antigravity, Cursor, Copilot, Claude Code, Codex)"
 Write-Host "    e envie o prompt:"
 Write-Host "      `"Leia AGENTS.md, apps/$Name/PROMPT.md, apps/$Name/MODEL_METADATA.md e apps/$Name/standards/ e crie o app em apps/$Name/app-personalizado/.`"" -ForegroundColor White
 Write-Host "    Depois, para publicar no Power BI Pro via terminal:" -ForegroundColor DarkGray
-Write-Host "      .\apps\$Name\scripts\deploy-fabric-app.ps1 -SourceFolder `"app-personalizado`"" -ForegroundColor White
+Write-Host "      .\apps\$Name\scripts\deploy-fabric-app.ps1 -SourceFolder `"app-personalizado`" -ConnectSemanticModel" -ForegroundColor White
 Write-Host ""
-Write-Host "  CAMINHO 2 — 100% via Terminal (Automático / sem agente)" -ForegroundColor Green
-Write-Host "    1. Gerar e abrir o app padrão (genérico) em apps\$Name\app\:"
+Write-Host "  CAMINHO 2 - 100% via Terminal (Automático / sem agente)" -ForegroundColor Green
+Write-Host "    1. Gerar preview local + pacote Rayfin de produção em apps\$Name\app\:"
 Write-Host "       .\apps\$Name\scripts\generate-generic-app.ps1 -Open" -ForegroundColor White
-Write-Host "    2. Publicar no Power BI Pro (Rayfin + PostgreSQL):"
-Write-Host "       .\apps\$Name\scripts\deploy-fabric-app.ps1" -ForegroundColor White
+Write-Host "    2. Publicar somente leitura analítica (Power BI Pro, sem PostgreSQL):"
+Write-Host "       .\apps\$Name\scripts\deploy-fabric-app.ps1 -ConnectSemanticModel" -ForegroundColor White
+Write-Host "    3. Ou publicar com gestão de ações em PostgreSQL:"
+Write-Host "       .\apps\$Name\scripts\deploy-fabric-app.ps1 -ConnectSemanticModel -EnablePostgres" -ForegroundColor White
 Write-Host "==================================================================" -ForegroundColor Cyan

@@ -12,6 +12,8 @@ sales-action-power-bi-pro/
 **/*.abf
 **/*.SemanticModel/
 **/*.Report/
+**/.pbi/cache.abf
+**/.pbi/localSettings.json
 
 # Dependências e builds
 node_modules/
@@ -23,10 +25,15 @@ build/
 .env
 .env.local
 .env.*.local
+*.local.json
 *.secret
 **/rayfin/.env
+**/rayfin/.temp/
 **/rayfin/.project.json
 **/rayfin/.lockfile.json
+**/rayfin/.deployments.json
+**/rayfin/.deployments.json.lock
+**/rayfin/connectors/*/metadata.json
 
 # Python
 __pycache__/

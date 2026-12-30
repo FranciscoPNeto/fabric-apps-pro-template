@@ -1,43 +1,43 @@
 # Padrões Técnicos — Fabric Apps (Power BI Pro)
 
-Estas regras valem para todos os Fabric Apps construídos a partir de `_template-pro/` com foco em **workspaces Power BI Pro**.
+Estas regras valem para todos os Fabric Apps construídos a partir de `_template-pro/` com foco em **workspaces Power BI Pro** e arquitetura oficial **Rayfin v2.2.0**.
 
 ## 1. SDK e arquitetura base
-- Utilizar a versão mais recente compatível do **Rayfin SDK** (`@microsoft/create-rayfin` / `@microsoft/rayfin-cli`).
-- Inspecionar a configuração existente do projeto (`rayfin/rayfin.yml`) e a versão instalada do SDK antes de implementar alterações.
-- Seguir a documentação oficial da Microsoft para autenticação, autorização, banco de dados e deploy de Fabric Apps.
-- Manter configurações específicas do ambiente local (IDs de workspace, tokens, `.env`, `rayfin/.project.json`, `rayfin/.lockfile.json`, pasta `deploy/`) em arquivos locais ignorados pelo Git.
+- Utilizar o **Rayfin SDK v2.2.0** (`@microsoft/create-rayfin@2.2.0`, `@microsoft/rayfin-cli`, packs `connectors`, `analytics` e opcionalmente `data-modeling`).
+- Manter configurações locais (`rayfin/.env`, `rayfin/.temp/`, `rayfin/.project.json`, `rayfin/.lockfile.json`, `rayfin/.deployments.json`, `rayfin/connectors/*/metadata.json`, pasta `deploy/`) ignoradas pelo Git.
+- Exigir **Node.js >= 22.19.0** para build e deploy com Rayfin.
 
 ## 2. Integração com o modelo semântico Power BI
-- Conectar ao modelo semântico existente usando o conector oficial suportado com **autenticação delegada** (usando a identidade do usuário logado).
-- **Nunca duplicar cálculos DAX no frontend.** Sempre consultar as medidas definidas no modelo semântico (ver `MODEL_METADATA.md`).
-- Usar exatamente os nomes de tabelas, colunas e medidas existentes em `MODEL_METADATA.md`.
+- Conectar exclusivamente via conector oficial **`fabric-semanticmodel`** com operação **`executeQuery`** e **`auth.type: delegated`** (o runtime rejeita `application`).
+- **Nunca duplicar cálculos DAX no frontend.** Sempre referenciar diretamente as medidas visíveis de `MODEL_METADATA.md`.
+- **Nunca usar fallback silencioso para dados simulados em produção.** Se o conector não estiver configurado ou retornar erro (ex.: `401 GroupNotAccessible`), exibir estado informativo claro em `pt-BR`.
+- **Privacidade do frontend:** não embutir `previewRows`, objetos ocultos, expressões DAX brutas nem IDs de workspace/item no `model-schema.json` de produção.
 
-## 3. Persistência de dados (PostgreSQL)
-- Usar o **banco de dados PostgreSQL integrado** do Fabric App para persistir dados transacionais (planos de ação, comentários, aprovações, status, auditoria).
-- Validar permissões antes de operações de escrita e registrar metadados básicos de auditoria (`created_at`, `updated_at`, `created_by` quando aplicável).
+## 3. Persistência de dados (PostgreSQL opcional)
+- Apps exclusivamente analíticos operam com `services.data.enabled: false` (padrão).
+- Quando persistência transacional for necessária, habilitar com `-EnablePostgres` usando entidades decoradas em `packages/data/src/` com `@authenticated('*')` e `@text({ max: N })` explícito.
+- **Nunca** usar `localStorage` como substituto de banco transacional em produção.
 
 ## 4. Compatibilidade obrigatória com Power BI Pro
-Quando o modo de licença for **Power BI Pro** (sem capacidade Fabric dedicada ou trial):
-- **SEMPRE** configurar explicitamente no `rayfin/rayfin.yml` ao ativar o banco de dados:
-  ```yaml
-  services:
-    data:
-      enabled: true
-      dialect: postgresql
-    storage:
-      enabled: false
-    functions:
-      enabled: false
-  ```
+```yaml
+services:
+  data:
+    enabled: false          # ou enabled: true + dialect: postgresql
+  storage:
+    enabled: false
+  functions:
+    enabled: false
+  staticHosting:
+    assetAccess: protected  # ou embedded.only: true
+```
 - **NÃO** utilizar Rayfin Functions (`services.functions.enabled: false`).
 - **NÃO** utilizar File Storage (`services.storage.enabled: false`).
-- **NÃO** habilitar acesso anônimo.
-- **NÃO** depender de recursos exclusivos de capacidades F/P ou Fabric Trial.
+- **NÃO** habilitar acesso anônimo (`@anonymous()` / `anonymousAccess: true`).
+- **NÃO** depender de capacidades F/P ou Fabric Trial.
 
 ## 5. Scripts e ambiente Windows
-- Todos os scripts PowerShell (`.ps1`) devem ser salvos em **UTF-8 com BOM** para evitar erros de parsing e acentuação no Windows PowerShell 5.1.
+- Todos os scripts PowerShell (`.ps1`) devem ser salvos em **UTF-8 com BOM** para compatibilidade com Windows PowerShell 5.1.
+- Executar `.\tests\run-tests.ps1` após alterações no template.
 
-## 6. Qualidade e segurança
-- Priorizar simplicidade, manutenibilidade e previsibilidade ponta a ponta.
-- Não incluir credenciais, segredos, e-mails reais de clientes, modelos semânticos de clientes (`.pbip`, `.pbit`, `.pbix`, `.abf`) ou IDs sensíveis em repositórios de template versionados.
+## 6. Segurança e higiene do repositório
+- Não commitar credenciais, segredos, modelos de clientes (`.pbip`, `.pbit`, `.pbix`, `.abf`), dados simulados/agregados de clientes ou IDs de workspace/item.

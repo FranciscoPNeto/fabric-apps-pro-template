@@ -23,6 +23,25 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+AUTO_DATE_PREFIXES = ("DateTableTemplate_", "LocalDateTable_")
+
+MEASURE_PROPERTY_PREFIXES = (
+    "formatString:",
+    "displayFolder:",
+    "lineageTag:",
+    "annotation ",
+    "changedProperty ",
+    "extendedProperty ",
+    "description:",
+    "dataCategory:",
+    "kpi:",
+    "detailRowsDefinition:",
+)
+
+
+def is_auto_date_table(name: str) -> bool:
+    return any(name.startswith(prefix) for prefix in AUTO_DATE_PREFIXES)
+
 
 def unquote_tmdl_name(raw: str) -> str:
     raw = raw.strip()
@@ -49,6 +68,41 @@ def parse_tmdl_model_file(path: Path) -> dict[str, Any]:
     return info
 
 
+def split_table_column(ref: str) -> tuple[str, str]:
+    ref = ref.strip()
+    if ref.startswith("'"):
+        m = re.match(r"^'((?:[^']|'')+)'\.(.+)$", ref)
+        if m:
+            return m.group(1).replace("''", "'"), unquote_tmdl_name(m.group(2))
+    if "." in ref:
+        t, c = ref.split(".", 1)
+        return unquote_tmdl_name(t), unquote_tmdl_name(c)
+    return unquote_tmdl_name(ref), ""
+
+
+def split_tmdl_name_and_expr(rest: str) -> tuple[str, str]:
+    """Splits '<name> = <expr>' safely even when <name> contains '=' inside single quotes."""
+    rest = rest.strip()
+    if rest.startswith("'"):
+        i = 1
+        n = len(rest)
+        while i < n:
+            if rest[i] == "'":
+                if i + 1 < n and rest[i + 1] == "'":
+                    i += 2
+                    continue
+                name = rest[1:i].replace("''", "'")
+                after = rest[i + 1 :].strip()
+                if after.startswith("="):
+                    return name, after[1:].strip()
+                return name, ""
+            i += 1
+    if "=" in rest:
+        name_part, expr_part = rest.split("=", 1)
+        return unquote_tmdl_name(name_part), expr_part.strip()
+    return unquote_tmdl_name(rest), ""
+
+
 def parse_tmdl_relationships(path: Path) -> list[dict[str, Any]]:
     rels: list[dict[str, Any]] = []
     if not path.exists():
@@ -63,7 +117,7 @@ def parse_tmdl_relationships(path: Path) -> list[dict[str, Any]]:
             if current:
                 rels.append(current)
             current = {
-                "name": stripped[len("relationship "):].strip(),
+                "name": unquote_tmdl_name(stripped[len("relationship "):]),
                 "fromTable": "",
                 "fromColumn": "",
                 "toTable": "",
@@ -98,16 +152,10 @@ def parse_tmdl_relationships(path: Path) -> list[dict[str, Any]]:
     return rels
 
 
-def split_table_column(ref: str) -> tuple[str, str]:
-    ref = ref.strip()
-    if ref.startswith("'"):
-        m = re.match(r"^'((?:[^']|'')+)'\.(.+)$", ref)
-        if m:
-            return m.group(1).replace("''", "'"), unquote_tmdl_name(m.group(2))
-    if "." in ref:
-        t, c = ref.split(".", 1)
-        return unquote_tmdl_name(t), unquote_tmdl_name(c)
-    return ref, ""
+def is_measure_property_line(stripped: str) -> bool:
+    if stripped == "isHidden":
+        return True
+    return any(stripped.startswith(prefix) for prefix in MEASURE_PROPERTY_PREFIXES)
 
 
 def parse_tmdl_table(path: Path) -> dict[str, Any]:
@@ -142,6 +190,7 @@ def parse_tmdl_table(path: Path) -> dict[str, Any]:
 
         if lvl == 4 and stripped == "isHidden":
             table["isHidden"] = True
+            pending_doc = []
             i += 1
             continue
 
@@ -150,12 +199,7 @@ def parse_tmdl_table(path: Path) -> dict[str, Any]:
             desc = " ".join(pending_doc).strip() or None
             pending_doc = []
             rest = stripped[len("measure "):]
-            if "=" in rest:
-                name_part, expr_part = rest.split("=", 1)
-            else:
-                name_part, expr_part = rest, ""
-            measure_name = unquote_tmdl_name(name_part)
-            expr_inline = expr_part.strip()
+            measure_name, expr_inline = split_tmdl_name_and_expr(rest)
             expr_lines: list[str] = []
             in_backticks = expr_inline == "```"
 
@@ -191,26 +235,47 @@ def parse_tmdl_table(path: Path) -> dict[str, Any]:
                     i += 1
                     continue
 
-                if collecting_multiline and sub_lvl >= 12:
-                    expr_lines.append(sub_raw.lstrip("\t"))
-                    i += 1
-                    continue
-
                 if not sub_stripped:
                     if collecting_multiline and expr_lines:
                         expr_lines.append("")
                     i += 1
                     continue
 
-                collecting_multiline = False
+                # Stop collecting indentation-based multiline DAX when a known
+                # TMDL measure property starts at level 8 (or when expr already
+                # started inline and this is a property).
+                if sub_lvl == 8 and is_measure_property_line(sub_stripped):
+                    collecting_multiline = False
+                    if sub_stripped == "isHidden":
+                        measure["isHidden"] = True
+                    elif sub_stripped.startswith("formatString:"):
+                        measure["formatString"] = sub_stripped.split(":", 1)[1].strip()
+                    elif sub_stripped.startswith("displayFolder:"):
+                        measure["displayFolder"] = sub_stripped.split(":", 1)[1].strip()
+                    elif sub_stripped.startswith("description:") and not measure["description"]:
+                        measure["description"] = sub_stripped.split(":", 1)[1].strip()
+                    i += 1
+                    continue
+
+                if collecting_multiline and sub_lvl > 4:
+                    expr_lines.append(sub_raw.lstrip("\t"))
+                    i += 1
+                    continue
+
+                # Any remaining property line after expression ended
                 if sub_stripped == "isHidden":
                     measure["isHidden"] = True
                 elif sub_stripped.startswith("formatString:"):
                     measure["formatString"] = sub_stripped.split(":", 1)[1].strip()
                 elif sub_stripped.startswith("displayFolder:"):
                     measure["displayFolder"] = sub_stripped.split(":", 1)[1].strip()
+                elif sub_stripped.startswith("description:") and not measure["description"]:
+                    measure["description"] = sub_stripped.split(":", 1)[1].strip()
                 i += 1
 
+            # Strip trailing blank lines from multiline DAX
+            while expr_lines and not expr_lines[-1].strip():
+                expr_lines.pop()
             measure["expression"] = "\n".join(expr_lines).strip()
             table["measures"].append(measure)
             continue
@@ -220,10 +285,10 @@ def parse_tmdl_table(path: Path) -> dict[str, Any]:
             desc = " ".join(pending_doc).strip() or None
             pending_doc = []
             rest = stripped[len("column "):]
-            is_calculated = "=" in rest
-            name_part = rest.split("=", 1)[0]
+            col_name, expr_inline = split_tmdl_name_and_expr(rest)
+            is_calculated = bool(expr_inline) or rest.rstrip().endswith("=")
             col: dict[str, Any] = {
-                "name": unquote_tmdl_name(name_part),
+                "name": col_name,
                 "dataType": None,
                 "isKey": False,
                 "isHidden": False,
@@ -284,20 +349,17 @@ def parse_tmdl_expressions(path: Path) -> list[dict[str, Any]]:
     for raw in path.read_text(encoding="utf-8-sig").splitlines():
         if indent_level(raw) == 0 and raw.strip().startswith("expression "):
             rest = raw.strip()[len("expression "):]
-            if "=" in rest:
-                name_part, val_part = rest.split("=", 1)
-                name = unquote_tmdl_name(name_part)
-                val = val_part.strip()
-                is_param = "IsParameterQuery = true" in val or "IsParameterQuery=true" in val
-                expressions.append({
-                    "name": name,
-                    "isParameter": is_param,
-                    "definitionPreview": val[:160] if val else "(multi-line M expression)",
-                })
+            name, val = split_tmdl_name_and_expr(rest)
+            is_param = "IsParameterQuery = true" in val or "IsParameterQuery=true" in val
+            expressions.append({
+                "name": name,
+                "isParameter": is_param,
+                "definitionPreview": val[:160] if val else "(multi-line M expression)",
+            })
     return expressions
 
 
-def extract_pbip_report_pages(report_dir: Path) -> list[str]:
+def extract_pbip_report_pages(report_dir: Path | None) -> list[str]:
     pages: list[str] = []
     if not report_dir or not report_dir.exists():
         return pages
@@ -336,14 +398,23 @@ def extract_from_tmdl(semantic_model_dir: Path, report_dir: Path | None = None) 
         raise FileNotFoundError(f"Pasta 'definition/' não encontrada em {semantic_model_dir}")
 
     model_info = parse_tmdl_model_file(definition_dir / "model.tmdl")
-    relationships = parse_tmdl_relationships(definition_dir / "relationships.tmdl")
+    raw_relationships = parse_tmdl_relationships(definition_dir / "relationships.tmdl")
     expressions = parse_tmdl_expressions(definition_dir / "expressions.tmdl")
 
     tables_dir = definition_dir / "tables"
     tables: list[dict[str, Any]] = []
     if tables_dir.exists():
         for tmdl_file in sorted(tables_dir.glob("*.tmdl")):
-            tables.append(parse_tmdl_table(tmdl_file))
+            parsed = parse_tmdl_table(tmdl_file)
+            if is_auto_date_table(parsed["name"]):
+                continue
+            tables.append(parsed)
+
+    relationships = [
+        r for r in raw_relationships
+        if not is_auto_date_table(str(r.get("fromTable", "")))
+        and not is_auto_date_table(str(r.get("toTable", "")))
+    ]
 
     model_name = semantic_model_dir.name
     if model_name.endswith(".SemanticModel"):
@@ -407,8 +478,8 @@ def extract_from_pbit(pbit_path: Path) -> dict[str, Any]:
     model = schema.get("model", {})
     tables: list[dict[str, Any]] = []
     for t in model.get("tables", []):
-        t_name = t.get("name", "")
-        if t_name.startswith("DateTableTemplate_") or t_name.startswith("LocalDateTable_"):
+        t_name = str(t.get("name", ""))
+        if is_auto_date_table(t_name):
             continue
         partitions = t.get("partitions", [])
         mode = partitions[0].get("mode") if partitions else None
@@ -418,7 +489,7 @@ def extract_from_pbit(pbit_path: Path) -> dict[str, Any]:
             if c.get("type") == "rowNumber":
                 continue
             cols.append({
-                "name": c.get("name", ""),
+                "name": str(c.get("name", "")),
                 "dataType": c.get("dataType"),
                 "isKey": bool(c.get("isKey", False)),
                 "isHidden": bool(c.get("isHidden", False)),
@@ -432,7 +503,7 @@ def extract_from_pbit(pbit_path: Path) -> dict[str, Any]:
         measures = []
         for m in t.get("measures", []):
             measures.append({
-                "name": m.get("name", ""),
+                "name": str(m.get("name", "")),
                 "table": t_name,
                 "expression": normalize_expr(m.get("expression")),
                 "formatString": m.get("formatString"),
@@ -451,15 +522,15 @@ def extract_from_pbit(pbit_path: Path) -> dict[str, Any]:
 
     relationships = []
     for r in model.get("relationships", []):
-        if str(r.get("toTable", "")).startswith("LocalDateTable_"):
+        if is_auto_date_table(str(r.get("fromTable", ""))) or is_auto_date_table(str(r.get("toTable", ""))):
             continue
         relationships.append({
-            "name": r.get("name", ""),
-            "fromTable": r.get("fromTable", ""),
-            "fromColumn": r.get("fromColumn", ""),
-            "toTable": r.get("toTable", ""),
-            "toColumn": r.get("toColumn", ""),
-            "isActive": r.get("isActive", True),
+            "name": str(r.get("name", "")),
+            "fromTable": str(r.get("fromTable", "")),
+            "fromColumn": str(r.get("fromColumn", "")),
+            "toTable": str(r.get("toTable", "")),
+            "toColumn": str(r.get("toColumn", "")),
+            "isActive": bool(r.get("isActive", True)),
             "crossFilteringBehavior": r.get("crossFilteringBehavior", "oneDirection"),
         })
 
@@ -467,7 +538,7 @@ def extract_from_pbit(pbit_path: Path) -> dict[str, Any]:
     for e in model.get("expressions", []):
         expr_str = normalize_expr(e.get("expression"))
         expressions.append({
-            "name": e.get("name", ""),
+            "name": str(e.get("name", "")),
             "isParameter": "IsParameterQuery=true" in expr_str or "IsParameterQuery = true" in expr_str,
             "definitionPreview": expr_str[:160].replace("\n", " "),
         })
@@ -625,23 +696,71 @@ def resolve_input(input_path: Path) -> tuple[str, Path, Path | None]:
                 "Abra-o no Power BI Desktop e salve uma cópia como .pbit ou .pbip antes de extrair."
             )
         if suffix == ".pbip":
-            return resolve_input(input_path.parent)
+            parent = input_path.parent
+            stem = input_path.stem
+            exact_sm = parent / f"{stem}.SemanticModel"
+            exact_rp = parent / f"{stem}.Report"
+            if exact_sm.is_dir() and (exact_sm / "definition").exists():
+                return "tmdl", exact_sm, exact_rp if exact_rp.is_dir() else None
+
+            sm_dirs = sorted(p for p in parent.iterdir() if p.is_dir() and p.name.endswith(".SemanticModel"))
+            if len(sm_dirs) == 1:
+                report_dirs = sorted(p for p in parent.iterdir() if p.is_dir() and p.name.endswith(".Report"))
+                rp = exact_rp if exact_rp.is_dir() else (report_dirs[0] if len(report_dirs) == 1 else None)
+                return "tmdl", sm_dirs[0], rp
+            if len(sm_dirs) > 1:
+                listed = ", ".join(p.name for p in sm_dirs)
+                raise ValueError(
+                    f"Múltiplas pastas .SemanticModel encontradas junto a '{input_path.name}' "
+                    f"e nenhuma corresponde exatamente a '{stem}.SemanticModel': {listed}. "
+                    "Informe diretamente a pasta .SemanticModel desejada via --input."
+                )
+            raise FileNotFoundError(
+                f"Pasta '{stem}.SemanticModel' não encontrada ao lado de '{input_path.name}'."
+            )
         raise ValueError(f"Extensão não suportada: {input_path.suffix}. Use .pbit ou .pbip/.SemanticModel.")
 
     # Directory: direct .SemanticModel folder
     if input_path.name.endswith(".SemanticModel") and (input_path / "definition").exists():
-        report_candidates = list(input_path.parent.glob("*.Report"))
-        return "tmdl", input_path, report_candidates[0] if report_candidates else None
+        stem = input_path.name[: -len(".SemanticModel")]
+        exact_rp = input_path.parent / f"{stem}.Report"
+        if exact_rp.is_dir():
+            return "tmdl", input_path, exact_rp
+        report_candidates = sorted(p for p in input_path.parent.glob("*.Report") if p.is_dir())
+        return "tmdl", input_path, report_candidates[0] if len(report_candidates) == 1 else None
 
-    # Directory containing *.SemanticModel
-    sm_dirs = [p for p in input_path.iterdir() if p.is_dir() and p.name.endswith(".SemanticModel")]
-    if sm_dirs:
-        report_dirs = [p for p in input_path.iterdir() if p.is_dir() and p.name.endswith(".Report")]
-        return "tmdl", sm_dirs[0], report_dirs[0] if report_dirs else None
-
-    # Directory containing *.pbit
+    # Directory containing *.SemanticModel and/or *.pbit
+    sm_dirs = sorted(p for p in input_path.iterdir() if p.is_dir() and p.name.endswith(".SemanticModel"))
     pbits = sorted(input_path.glob("*.pbit"))
-    if pbits:
+
+    if len(sm_dirs) > 1:
+        listed = ", ".join(p.name for p in sm_dirs)
+        raise ValueError(
+            f"Múltiplos modelos .SemanticModel encontrados em '{input_path}': {listed}. "
+            "Informe explicitamente qual modelo usar com --input <pasta.SemanticModel>."
+        )
+    if len(pbits) > 1:
+        listed = ", ".join(p.name for p in pbits)
+        raise ValueError(
+            f"Múltiplos arquivos .pbit encontrados em '{input_path}': {listed}. "
+            "Informe explicitamente qual arquivo usar com --input <arquivo.pbit>."
+        )
+    if len(sm_dirs) == 1 and len(pbits) == 1:
+        raise ValueError(
+            f"Modelo ambíguo em '{input_path}': encontrados tanto '{sm_dirs[0].name}' quanto '{pbits[0].name}'. "
+            "Informe explicitamente qual deseja extrair com --input."
+        )
+
+    if len(sm_dirs) == 1:
+        sm = sm_dirs[0]
+        stem = sm.name[: -len(".SemanticModel")]
+        exact_rp = input_path / f"{stem}.Report"
+        if exact_rp.is_dir():
+            return "tmdl", sm, exact_rp
+        report_dirs = sorted(p for p in input_path.iterdir() if p.is_dir() and p.name.endswith(".Report"))
+        return "tmdl", sm, report_dirs[0] if len(report_dirs) == 1 else None
+
+    if len(pbits) == 1:
         return "pbit", pbits[0], None
 
     # Directory containing only *.pbix -> helpful error
