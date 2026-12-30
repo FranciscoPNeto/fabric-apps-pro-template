@@ -113,6 +113,10 @@ if (-not $IsOfficialRayfinBundle -and -not (Test-Path $SourceIndex)) {
     )
 }
 
+if (-not $IsOfficialRayfinBundle -and ($ConnectSemanticModel -or $SemanticModelId -or $EnablePostgres)) {
+    throw "A integração com modelo semântico ou PostgreSQL exige o bundle rayfin-app/ oficial. A origem estática não implementa esses serviços."
+}
+
 $DeployRoot = Join-Path $ProjectDir "deploy"
 $RayfinDir = Join-Path $DeployRoot $RayfinAppName
 $PostgresStatus = if ($PostgresEnabled) { "habilitado (dialect: postgresql)" } else { "desabilitado (somente leitura analítica)" }
@@ -271,31 +275,28 @@ if ($IsOfficialRayfinBundle) {
                 if ($LASTEXITCODE -ne 0) {
                     throw "Falha ao buscar modelos semânticos (execute 'npx rayfin login' se não estiver autenticado)."
                 }
-                $searchJson = ($searchRaw | Out-String) | ConvertFrom-Json
-                $matches = @($searchJson.sources)
-
-                if (-not [string]::IsNullOrWhiteSpace($WorkspaceId)) {
-                    $matches = @($matches | Where-Object { $_.workspaceId -eq $WorkspaceId })
-                } elseif (-not [string]::IsNullOrWhiteSpace($WorkspaceName)) {
-                    $wsMatches = @($matches | Where-Object { $_.workspaceName -eq $WorkspaceName })
-                    if ($wsMatches.Count -gt 0) { $matches = $wsMatches }
+                # Nunca aceite resultado de outro workspace ou nomes aproximados.
+                $resolveScript = Join-Path $PSScriptRoot "resolve_semantic_model.py"
+                $resolveArgs = @($resolveScript, "--model-name=$SemanticModelName")
+                if ($WorkspaceId) { $resolveArgs += "--workspace-id=$WorkspaceId" }
+                elseif ($WorkspaceName) { $resolveArgs += "--workspace-name=$WorkspaceName" }
+                if ($SemanticModelId) { $resolveArgs += "--item-id=$SemanticModelId" }
+                # Arquivo UTF-8 evita perda de caracteres no pipeline do Windows PowerShell 5.1.
+                $searchFile = [System.IO.Path]::GetTempFileName()
+                try {
+                    [System.IO.File]::WriteAllText($searchFile, ($searchRaw | Out-String), (New-Object System.Text.UTF8Encoding($false)))
+                    $selectedRaw = & python @resolveArgs --input $searchFile
+                    if ($LASTEXITCODE -ne 0) {
+                        throw "Não foi possível resolver um único modelo semântico no workspace informado."
+                    }
+                } finally {
+                    Remove-Item -LiteralPath $searchFile -Force
                 }
-
-                $exactMatches = @($matches | Where-Object { $_.displayName -eq $SemanticModelName })
-                if ($exactMatches.Count -eq 1) { $matches = $exactMatches }
-
-                if ($matches.Count -eq 0) {
-                    throw "Nenhum modelo semântico encontrado para '$SemanticModelName' (workspace: '$WorkspaceName'). Passe -WorkspaceId e -SemanticModelId explicitamente."
-                }
-                if ($matches.Count -gt 1) {
-                    $opts = ($matches | ForEach-Object { "$($_.displayName) [$($_.workspaceName) / $($_.itemId)]" }) -join "; "
-                    throw "Múltiplos modelos encontrados: $opts. Informe -WorkspaceId e -SemanticModelId explicitamente."
-                }
-
-                $wsIdToUse = [string]$matches[0].workspaceId
-                $itemIdToUse = [string]$matches[0].itemId
+                $selected = ($selectedRaw | Out-String) | ConvertFrom-Json
+                $wsIdToUse = [string]$selected.workspaceId
+                $itemIdToUse = [string]$selected.itemId
                 if ([string]::IsNullOrWhiteSpace($aliasToUse)) {
-                    $aliasToUse = [string]$matches[0].suggestedName
+                    $aliasToUse = [string]$selected.suggestedName
                 }
             }
 
@@ -333,13 +334,16 @@ if ($IsOfficialRayfinBundle) {
 
     # Detecta conector efetivamente declarado no rayfin.yml
     $detectedConnector = (& python $PatchScript --file $RayfinYmlPath --detect-connector | Out-String).Trim()
-    $effectiveConnector = if (-not [string]::IsNullOrWhiteSpace($detectedConnector)) {
-        $detectedConnector
-    } elseif (-not [string]::IsNullOrWhiteSpace($ConnectorName)) {
-        $ConnectorName
-    } else {
-        $null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Não foi possível identificar um único conector de modelo semântico em rayfin.yml."
     }
+    if ($ConnectorName -and $detectedConnector -ne $ConnectorName) {
+        throw "O conector declarado em rayfin.yml não corresponde ao alias solicitado '$ConnectorName'."
+    }
+    if (($ConnectSemanticModel -or $SemanticModelId) -and -not $detectedConnector) {
+        throw "Conector de modelo semântico solicitado, mas não encontrado em rayfin.yml."
+    }
+    $effectiveConnector = if ($detectedConnector) { $detectedConnector } else { $null }
 
     # Limpa arquivos obsoletos em src/generated antes de sincronizar
     $GenDir = Join-Path $FrontendDir "src\generated"

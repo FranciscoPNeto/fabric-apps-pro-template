@@ -61,6 +61,11 @@ class TestPatchRayfinYml(unittest.TestCase):
         self.assertEqual(pry.detect_semantic_model_connector(SAMPLE_RAYFIN_YML), "sales_model")
         self.assertIsNone(pry.detect_semantic_model_connector("id: x\nservices:\n  auth:\n    enabled: true\n"))
 
+    def test_multiple_semantic_model_connectors_rejected(self):
+        multiple = SAMPLE_RAYFIN_YML + "  - name: another_model\n    type: fabric-semanticmodel\n    auth:\n      type: delegated\n"
+        with self.assertRaises(ValueError):
+            pry.detect_semantic_model_connector(multiple)
+
 
 class TestGenerateGenericApp(unittest.TestCase):
     def _run_generator(self, metadata: dict) -> Path:

@@ -17,10 +17,11 @@ from pathlib import Path
 
 
 def detect_semantic_model_connector(content: str) -> str | None:
-    """Returns the first connector name whose type is fabric-semanticmodel."""
+    """Return the sole fabric-semanticmodel connector; reject ambiguity."""
     in_connectors = False
     current_name: str | None = None
     current_type: str | None = None
+    matches: list[str] = []
 
     def check_current() -> str | None:
         if current_type == "fabric-semanticmodel" and current_name:
@@ -36,7 +37,7 @@ def detect_semantic_model_connector(content: str) -> str | None:
         if in_connectors and raw and not raw[0].isspace() and not raw.startswith("#"):
             hit = check_current()
             if hit:
-                return hit
+                matches.append(hit)
             in_connectors = False
             continue
         if not in_connectors:
@@ -46,7 +47,7 @@ def detect_semantic_model_connector(content: str) -> str | None:
         if m_item:
             hit = check_current()
             if hit:
-                return hit
+                matches.append(hit)
             current_name = m_item.group(1)
             current_type = None
             continue
@@ -62,8 +63,12 @@ def detect_semantic_model_connector(content: str) -> str | None:
             continue
 
     if in_connectors:
-        return check_current()
-    return None
+        hit = check_current()
+        if hit:
+            matches.append(hit)
+    if len(matches) > 1:
+        raise ValueError("Mais de um conector fabric-semanticmodel: " + ", ".join(matches))
+    return matches[0] if matches else None
 
 
 def _patch_section_lines(
@@ -238,7 +243,7 @@ def main() -> int:
     pg_group.add_argument("--enable-postgres", action="store_true", help="Habilita services.data com dialect: postgresql")
     pg_group.add_argument("--disable-postgres", action="store_true", help="Desabilita services.data e remove dialect")
     parser.add_argument("--pro", action="store_true", help="Aplica restrições obrigatórias de Power BI Pro")
-    parser.add_argument("--detect-connector", action="store_true", help="Imprime o nome do primeiro conector fabric-semanticmodel")
+    parser.add_argument("--detect-connector", action="store_true", help="Imprime o nome do único conector fabric-semanticmodel")
     args = parser.parse_args()
 
     path = args.file.resolve()
@@ -249,7 +254,11 @@ def main() -> int:
     content = path.read_text(encoding="utf-8-sig")
 
     if args.detect_connector:
-        name = detect_semantic_model_connector(content)
+        try:
+            name = detect_semantic_model_connector(content)
+        except ValueError as exc:
+            print(f"[ERRO] {exc}", file=sys.stderr)
+            return 1
         if name:
             print(name)
         return 0

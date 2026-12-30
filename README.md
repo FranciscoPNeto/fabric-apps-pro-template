@@ -111,7 +111,7 @@ O `deploy-fabric-app.ps1` executa automaticamente:
 1. Valida Node.js `>= 22.19.0` e rejeita combinações conflitantes (`-EnablePostgres` + `-SkipPostgres`).
 2. Cria ou reutiliza o projeto oficial `@microsoft/rayfin` em `apps/<nome>/deploy/<app>`.
 3. Instala os packs oficiais `connectors`, `analytics` (e `data-modeling` apenas quando `-EnablePostgres`).
-4. Registra o conector `fabric-semanticmodel` (`executeQuery`, `auth: delegated`) e instala os pacotes do conector no workspace `@rayfin-app/frontend`.
+4. Registra o conector `fabric-semanticmodel` (`executeQuery`, `auth: delegated`) e instala os pacotes do conector no workspace `@rayfin-app/frontend`. A busca exige correspondência exata do modelo no workspace informado; resultados ausentes ou ambíguos interrompem o deploy. Para desambiguar, informe `-WorkspaceId` e `-SemanticModelId`. O bundle de produção aceita apenas um conector de modelo semântico.
 5. Sincroniza os arquivos limpos (removendo obsoletos de deploys anteriores).
 6. Atualiza `rayfin/rayfin.yml` de forma idempotente via `patch_rayfin_yml.py` (forçando `storage: false`, `functions: false`, `assetAccess: protected` e `dialect: postgresql` apenas quando habilitado).
 7. Roda `npm run typecheck`, `npm run build:fabric` e `npx rayfin up --json`, validando `status` e `readiness`.
